@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planet Crafter Seed and Food Finder</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #0f1115;
+    color: #e6e8eb;
+    padding: 16px;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  p.sub { color: #9aa1ab; margin: 0 0 16px; font-size: 0.9rem; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  select, input {
+    background: #1b1e25;
+    color: #e6e8eb;
+    border: 1px solid #333a45;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 0.9rem;
+  }
+  input[type="search"] { flex: 1; min-width: 160px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #262b33; vertical-align: top; }
+  th { color: #9aa1ab; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  th.active { color: #e6e8eb; }
+  tr:hover td { background: #171a20; }
+  .oxy { color: #7fd99a; font-weight: 600; white-space: nowrap; }
+  .muted { color: #6b7280; }
+  .count { color: #9aa1ab; font-size: 0.85rem; margin-bottom: 8px; }
+  footer { margin-top: 24px; color: #6b7280; font-size: 0.78rem; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Planet Crafter Seed and Food Finder</h1>
+<p class="sub">Which seed gives the most oxygen, and where to get it.</p>
+
+<div class="controls">
+  <select id="categoryFilter"><option value="">All categories</option></select>
+  <select id="worldFilter"><option value="">All worlds</option></select>
+  <select id="contentFilter"><option value="">All content</option></select>
+  <input id="search" type="search" placeholder="Search name or blurb...">
+</div>
+
+<div class="count" id="count"></div>
+
+<table id="dataTable">
+  <thead>
+    <tr>
+      <th data-key="name">Name</th>
+      <th data-key="category">Category</th>
+      <th data-key="oxygenPct">Effect</th>
+      <th data-key="worlds">Worlds</th>
+      <th data-key="howToGet">How to Get It</th>
+    </tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<footer>
+  Source: <a href="https://bloxodes.com/wiki/planet-crafter/seeds-crops-food" style="color:#9aa1ab">bloxodes.com Planet Crafter wiki, Seeds and Food</a>,
+  fetched 2026-12-16. Single source; verify in game. Unofficial fan tool, not affiliated with the developers.
+</footer>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  var rowsEl = document.getElementById("rows");
+  var countEl = document.getElementById("count");
+  var categoryFilter = document.getElementById("categoryFilter");
+  var worldFilter = document.getElementById("worldFilter");
+  var contentFilter = document.getElementById("contentFilter");
+  var search = document.getElementById("search");
+  var sortKey = "oxygenPct";
+  var sortDir = -1;
+
+  function uniqueSorted(values) {
+    var seen = {};
+    var out = [];
+    values.forEach(function (v) {
+      if (v && !seen[v]) {
+        seen[v] = true;
+        out.push(v);
+      }
+    });
+    out.sort();
+    return out;
+  }
+
+  function populateSelect(el, values) {
+    values.forEach(function (v) {
+      var opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      el.appendChild(opt);
+    });
+  }
+
+  function splitWorlds(w) {
+    if (!w) return [];
+    return w.split(/[,;]/).map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  var allCategories = uniqueSorted(SEEDS_DATA.map(function (d) { return d.category; }));
+  var allWorlds = uniqueSorted(SEEDS_DATA.reduce(function (acc, d) {
+    return acc.concat(splitWorlds(d.worlds));
+  }, []));
+  var allContent = uniqueSorted(SEEDS_DATA.map(function (d) { return d.content; }));
+
+  populateSelect(categoryFilter, allCategories);
+  populateSelect(worldFilter, allWorlds);
+  populateSelect(contentFilter, allContent);
+
+  function escapeHtml(s) {
+    if (s == null) return "";
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function filtered() {
+    var cat = categoryFilter.value;
+    var world = worldFilter.value;
+    var content = contentFilter.value;
+    var q = search.value.trim().toLowerCase();
+
+    return SEEDS_DATA.filter(function (d) {
+      if (cat && d.category !== cat) return false;
+      if (world && splitWorlds(d.worlds).indexOf(world) === -1) return false;
+      if (content && d.content !== content) return false;
+      if (q) {
+        var hay = ((d.name || "") + " " + (d.blurb || "")).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function sorted(list) {
+    var withIdx = list.map(function (d, i) { return [d, i]; });
+    withIdx.sort(function (a, b) {
+      var av = a[0][sortKey];
+      var bv = b[0][sortKey];
+      var aNull = av === null || av === undefined;
+      var bNull = bv === null || bv === undefined;
+      if (aNull && bNull) return a[1] - b[1];
+      if (aNull) return 1;
+      if (bNull) return -1;
+      if (typeof av === "number" && typeof bv === "number") {
+        return (av - bv) * sortDir;
+      }
+      av = String(av).toLowerCase();
+      bv = String(bv).toLowerCase();
+      if (av < bv) return -1 * sortDir;
+      if (av > bv) return 1 * sortDir;
+      return a[1] - b[1];
+    });
+    return withIdx.map(function (p) { return p[0]; });
+  }
+
+  function render() {
+    var list = sorted(filtered());
+    countEl.textContent = list.length + " of " + SEEDS_DATA.length + " items";
+    rowsEl.innerHTML = list.map(function (d) {
+      var effectHtml = d.oxygenPct != null
+        ? '<span class="oxy">' + escapeHtml(d.effect) + "</span>"
+        : (d.effect ? escapeHtml(d.effect) : '<span class="muted">-</span>');
+      return (
+        "<tr>" +
+        "<td>" + escapeHtml(d.name) + "</td>" +
+        "<td>" + escapeHtml(d.category) + "</td>" +
+        "<td>" + effectHtml + "</td>" +
+        "<td>" + escapeHtml(d.worlds || "-") + "</td>" +
+        "<td>" + escapeHtml(d.howToGet || "-") + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    document.querySelectorAll("th[data-key]").forEach(function (th) {
+      th.classList.toggle("active", th.getAttribute("data-key") === sortKey);
+    });
+  }
+
+  document.querySelectorAll("th[data-key]").forEach(function (th) {
+    th.addEventListener("click", function () {
+      var key = th.getAttribute("data-key");
+      if (sortKey === key) {
+        sortDir = -sortDir;
+      } else {
+        sortKey = key;
+        sortDir = key === "oxygenPct" ? -1 : 1;
+      }
+      render();
+    });
+  });
+
+  [categoryFilter, worldFilter, contentFilter].forEach(function (el) {
+    el.addEventListener("change", render);
+  });
+  search.addEventListener("input", render);
+
+  render();
+})();
+</script>
+</body>
+</html>
